@@ -141,9 +141,9 @@ class VisualizationAgent(Agent[VisualizationInput, VisualizationResult]):
         if not cols:
             raise ChartSkipped("no numeric columns")
         n = len(cols)
-        ncols = min(3, n)
+        ncols = min(2, n)
         nrows = math.ceil(n / ncols)
-        fig, axes = plt.subplots(nrows, ncols, figsize=(3.6 * ncols, 2.8 * nrows), squeeze=False)
+        fig, axes = plt.subplots(nrows, ncols, figsize=(4.2 * ncols, 3.0 * nrows), squeeze=False)
         for ax, col in zip(axes.flat, cols, strict=False):
             values = inp.data[col].dropna()
             ax.hist(
