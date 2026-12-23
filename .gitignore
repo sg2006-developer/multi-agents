@@ -1,2 +1,11 @@
 .env
 __pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+dist/
+build/
+*.egg-info/
+reports/
+node_modules/
