@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Multi-Agent Data Analyst</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <h1>Multi-Agent Data Analyst</h1>
+    <p>Upload a CSV. Five agents plan, clean, analyse, chart and explain it.</p>
+    <span id="provider" class="badge">provider: …</span>
+  </div>
+</header>
+<main class="wrap">
+  <section class="card">
+    <form id="form">
+      <div class="row">
+        <label class="grow">CSV file
+          <input type="file" id="file" accept=".csv,text/csv">
+        </label>
+        <span class="or">or</span>
+        <label class="grow">Sample dataset
+          <select id="sample"><option value="">Choose a sample…</option></select>
+        </label>
+      </div>
+      <label>Question (optional)
+        <input type="text" id="question" maxlength="1000"
+               placeholder="e.g. What drives revenue? How are sales trending?">
+      </label>
+      <label>Target column to model (optional; auto-detected if empty)
+        <select id="target"><option value="">Auto-detect</option></select>
+      </label>
+      <button type="submit" id="run">Run analysis</button>
+      <span id="status" role="status" aria-live="polite"></span>
+    </form>
+    <ol class="pipeline" aria-label="Agent pipeline">
+      <li data-agent="triage">Triage</li><li data-agent="cleaning">Cleaning</li>
+      <li data-agent="analytics">Analytics</li><li data-agent="visualization">Visualization</li>
+      <li data-agent="report">Report</li>
+    </ol>
+  </section>
+  <section id="result" hidden>
+    <div class="toolbar">
+      <a id="open-html" target="_blank" rel="noopener">Open report</a>
+      <a id="dl-md">Markdown</a>
+      <a id="dl-json">JSON</a>
+    </div>
+    <iframe id="report" title="Analysis report"></iframe>
+  </section>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>
