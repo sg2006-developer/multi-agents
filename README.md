@@ -2,7 +2,7 @@
 
 > Upload a CSV and a team of agents (triage, cleaning, analytics, visualization and report) plans the analysis, cleans the data, fits an automatically chosen model, draws charts and writes a plain-English report.
 
-[![CI](https://github.com/sg2006-developer/multi-agents/actions/workflows/ci.yml/badge.svg)](https://github.com/sg2006-developer/multi-agents/actions/workflows/ci.yml)
+[![CI](https://github.com/sg2006-developer/multi-agents/actions/workflows/ci.yml/badge.svg)](https://github.com/sg2006-developer/multi-agents/actions/workflows/ci.yml) <!-- enable by moving ci/github-actions-ci.yml to .github/workflows/ci.yml -->
 ![Python](https://img.shields.io/badge/python-3.12-blue)
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.168-009688)
 ![scikit-learn](https://img.shields.io/badge/scikit--learn-1.10-f7931e)
@@ -191,6 +191,7 @@ multi_agents/
 └── web/static/            # single-page UI
 samples/                   # sales.csv, housing.csv, churn.csv (synthetic, seeded)
 scripts/                   # make_samples.py, docker_smoke.sh
+ci/                        # GitHub Actions workflow (move to .github/workflows/ to enable)
 tests/                     # unit, orchestration (mocked OpenAI) and API tests
 ```
 
