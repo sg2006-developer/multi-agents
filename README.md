@@ -1,316 +1,292 @@
-## Project tree
+# Intelligent Multi-Agent Data Analysis System
 
-![1735151092894](image/readme/1735151092894.png)
+> Upload a CSV and a team of agents (triage, cleaning, analytics, visualization and report) plans the analysis, cleans the data, fits an automatically chosen model, draws charts and writes a plain-English report.
 
-## System Architecture Diagrams
+[![CI](https://github.com/sg2006-developer/multi-agents/actions/workflows/ci.yml/badge.svg)](https://github.com/sg2006-developer/multi-agents/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/python-3.12-blue)
+![FastAPI](https://img.shields.io/badge/FastAPI-0.168-009688)
+![scikit-learn](https://img.shields.io/badge/scikit--learn-1.10-f7931e)
+![LLM](https://img.shields.io/badge/LLM-OpenAI%20%7C%20offline-6a4ce2)
 
-### High-Level System Overview
-```mermaid
-flowchart TB
-    User[User Query] --> TA[Triaging Agent]
-    TA --> DPA[Data Processing Agent]
-    TA --> AA[Analysis Agent]
-    TA --> VA[Visualization Agent]
-    
-    DPA --> DPT[Data Processing Tools]
-    AA --> DAT[Data Analysis Tools]
-    VA --> DVT[Data Visualization Tools]
-    
-    DPT --> Results[Results]
-    DAT --> Results
-    DVT --> Results
-    
-    Results --> User
-```
+![Web UI](docs/screenshots/02-result.png)
 
-### Agent Communication Flow
+More screenshots: [upload form](docs/screenshots/01-upload.png) ·
+[housing report](docs/screenshots/03-report.png) · [sales report](docs/screenshots/04-sales-report.png)
+
+## Features
+
+- **Five agents with typed handoffs.** Each agent takes and returns a Pydantic model
+  (`AnalysisPlan`, `CleaningResult`, `AnalysisResult`, `VisualizationResult`, `Narrative`),
+  so a bad handoff fails at the boundary, not three steps later.
+- **LLM-planned, code-computed.** GPT-4-class models plan the analysis and write the narrative.
+  Every number comes from pandas or scikit-learn, never from the LLM.
+- **Adaptive modelling.** The analytics agent looks at the target and picks regression or
+  classification. It drops ID columns, one-hot encodes categoricals, sizes the CV folds to the
+  data, and keeps the best cross-validated model, compared against a naive baseline.
+- **Auditable cleaning.** Null tokens (`null`, `N/A`, `?`), `$1,200`-style numbers, dates,
+  booleans, duplicates, empty and constant columns, and median/mode imputation are all handled.
+  IQR outliers are flagged. Every change is logged as an action.
+- **Charts.** Missing-value bars, histograms, a correlation heatmap, a time series, a scatter
+  plot with a trend line, category bars and feature importance. They are drawn with Matplotlib
+  in a colour-blind-safe palette.
+- **Resilient.** LLM calls retry with exponential backoff and then fall back to a
+  deterministic answer. A failing compute agent is recorded in the trace and later steps
+  degrade instead of crashing.
+- **Runs without an API key.** `LLM_PROVIDER=auto` uses OpenAI when `OPENAI_API_KEY` is set and
+  the deterministic offline provider otherwise. Any OpenAI-compatible endpoint (Azure, Ollama,
+  vLLM) works through `OPENAI_BASE_URL`.
+- **Three ways to use it.** A web UI, a REST API (OpenAPI docs at `/docs`) and a CLI. Reports
+  come as self-contained HTML, Markdown or JSON.
+- **Production basics.** Run-id-correlated (optionally JSON) logs, upload size and row limits,
+  a report cache keyed by content hash, `/health`, a multi-stage Docker image running as non-root,
+  and CI.
+
+## Tech stack
+
+| Layer | Tools |
+|---|---|
+| Agents and orchestration | Python 3.12, Pydantic v2 (typed handoffs), custom orchestrator |
+| LLM | OpenAI API (JSON mode and schema validation), offline deterministic provider |
+| Data and ML | pandas, NumPy, scikit-learn (Ridge, LogisticRegression, RandomForest, CV) |
+| Visualization | Matplotlib (headless `Agg`) |
+| Service | FastAPI, Uvicorn, vanilla HTML/JS frontend |
+| Tooling | uv, Ruff, pytest, Docker, GitHub Actions |
+
+## Architecture
+
 ```mermaid
 flowchart LR
-    User[User] --> |1. Query| TA[Triaging Agent]
-    TA --> |2. Data Request| DPA[Data Processing Agent]
-    DPA --> |3. Clean Data| AA[Analysis Agent]
-    AA --> |4. Analyzed Data| VA[Visualization Agent]
-    VA --> |5. Visualizations| TA
-    TA --> |6. Final Response| User
+    UI[Web UI / CLI / REST client] -->|CSV + question| API[FastAPI]
+    API --> SVC[AnalysisService<br/>validation · cache]
+    SVC --> ORCH[Orchestrator]
+    ORCH --> T[Triage agent]
+    ORCH --> C[Cleaning agent]
+    ORCH --> A[Analytics agent]
+    ORCH --> V[Visualization agent]
+    ORCH --> R[Report agent]
+    T & R --> LLM[ResilientLLM<br/>retry + fallback]
+    LLM --> OAI[OpenAI / compatible]
+    LLM --> OFF[Offline provider]
+    A --> SK[scikit-learn]
+    V --> MPL[Matplotlib]
+    ORCH --> REP[(Report<br/>JSON · HTML · MD)]
 ```
 
-### Data Processing Tools Detail
-```mermaid
-flowchart TB
-    Input[Raw Data Input] --> Clean[Data Cleaning]
-    Clean --> Transform[Data Transformation]
-    Transform --> Aggregate[Data Aggregation]
-    
-    Clean --> |Remove Duplicates| CD1[Duplicate Handler]
-    Clean --> |Handle Missing| CD2[Missing Value Handler]
-    Clean --> |Handle Outliers| CD3[Outlier Detector]
-    
-    Transform --> |Scale Features| T1[Feature Scaler]
-    Transform --> |Encode Categories| T2[Category Encoder]
-    Transform --> |Process Dates| T3[DateTime Processor]
-    
-    Aggregate --> |Group Data| A1[Group Operations]
-    Aggregate --> |Window Functions| A2[Time Windows]
-    Aggregate --> |Custom Aggregations| A3[Custom Functions]
-```
+### Data flow and typed handoffs
 
-### Analysis Tools Workflow
 ```mermaid
 flowchart LR
-    Input[Processed Data] --> Stats[Statistical Analysis]
-    Input --> Corr[Correlation Analysis]
-    Input --> Reg[Regression Analysis]
-    
-    Stats --> |Basic Stats| S1[Mean/Median/Mode]
-    Stats --> |Distribution| S2[Standard Deviation]
-    Stats --> |Hypothesis| S3[T-tests/ANOVA]
-    
-    Corr --> |Pearson| C1[Linear Correlation]
-    Corr --> |Spearman| C2[Rank Correlation]
-    
-    Reg --> |Linear| R1[Simple/Multiple]
-    Reg --> |Logistic| R2[Binary/Multi-class]
+    CSV[raw CSV] --> P[profile_dataframe] -->|DatasetProfile| T[Triage]
+    T -->|AnalysisPlan<br/>sanitized| C[Cleaning]
+    C -->|CleaningResult<br/>df + CleaningReport| A[Analytics]
+    A -->|AnalysisResult<br/>stats · corr · trends · model| V[Visualization]
+    V -->|VisualizationResult<br/>PNG charts| R[Report]
+    C -. CleaningReport .-> R
+    A -. AnalysisResult .-> R
+    R -->|Narrative| OUT[Report]
 ```
 
-### Visualization Tools Components
+### Request sequence (with an LLM outage)
+
 ```mermaid
-flowchart TB
-    Input[Analysis Results] --> Charts[Chart Generation]
-    
-    Charts --> Bar[Bar Charts]
-    Charts --> Line[Line Charts]
-    Charts --> Pie[Pie Charts]
-    
-    Bar --> |Single| B1[Simple Bar]
-    Bar --> |Multiple| B2[Grouped Bar]
-    Bar --> |Stacked| B3[Stacked Bar]
-    
-    Line --> |Single| L1[Simple Line]
-    Line --> |Multiple| L2[Multi-line]
-    Line --> |Area| L3[Area Chart]
-    
-    Pie --> |Basic| P1[Simple Pie]
-    Pie --> |Donut| P2[Donut Chart]
-    Pie --> |Exploded| P3[Exploded Pie]
+sequenceDiagram
+    participant U as User
+    participant API as FastAPI
+    participant O as Orchestrator
+    participant L as ResilientLLM
+    participant G as OpenAI
+    U->>API: POST /api/analyze (file, question)
+    API->>O: run(df) in threadpool
+    O->>L: plan request (schema=AnalysisPlan, fallback=heuristic_plan)
+    L->>G: chat.completions (json_object)
+    G-->>L: timeout
+    L->>G: retry after 0.5 s backoff
+    G-->>L: valid JSON
+    L-->>O: AnalysisPlan (attempts=2)
+    O->>O: sanitize_plan (drop invented columns)
+    O->>O: Cleaning → Analytics → Visualization
+    O->>L: narrative request (computed results only)
+    L-->>O: Narrative (or deterministic fallback)
+    O-->>API: Report + trace
+    API-->>U: JSON (UI loads /api/reports/{id}/html)
 ```
 
-### Error Handling Flow
-```mermaid
-flowchart TB
-    Start[User Query] --> Valid{Valid Query?}
-    Valid --> |No| Error1[Query Error]
-    Valid --> |Yes| Process[Process Query]
-    
-    Process --> DataCheck{Data Available?}
-    DataCheck --> |No| Error2[Data Error]
-    DataCheck --> |Yes| Execute[Execute Tools]
-    
-    Execute --> Success{Execution Success?}
-    Success --> |No| Error3[Processing Error]
-    Success --> |Yes| Complete[Return Results]
-    
-    Error1 --> Feedback[Error Feedback]
-    Error2 --> Feedback
-    Error3 --> Feedback
-    
-    Feedback --> Start
-    Complete --> End[End]
+## Getting started
+
+### Prerequisites
+
+- Python 3.12 and [uv](https://docs.astral.sh/uv/) (or Docker)
+- Optional: an OpenAI API key. Without one the app runs in deterministic offline mode.
+
+### Local setup
+
+```bash
+git clone https://github.com/sg2006-developer/multi-agents.git
+cd multi-agents
+uv sync                      # creates .venv with pinned deps
+cp .env.example .env         # optional: add OPENAI_API_KEY
+make dev                     # http://127.0.0.1:8000  (API docs at /docs)
 ```
 
-# Multi-Agent Data Analysis System
+CLI:
 
-## Table of Contents
-
-1. [Introduction](#introduction)
-2. [Project Overview](#project-overview)
-3. [System Architecture](#system-architecture)
-    *   [3.1 Agents](#agents)
-        *   [3.1.1 Triaging Agent](#triaging-agent)
-        *   [3.1.2 Data Processing Agent](#data-processing-agent)
-        *   [3.1.3 Analysis Agent](#analysis-agent)
-        *   [3.1.4 Visualization Agent](#visualization-agent)
-    *   [3.2 Tools](#tools)
-        *   [3.2.1 Data Processing Tools](#data-processing-tools)
-        *   [3.2.2 Data Analysis Tools](#data-analysis-tools)
-        *   [3.2.3 Data Visualization Tools](#data-visualization-tools)
-    *   [3.3 Execution and Workflow](#execution-and-workflow)
-4. [Getting Started](#getting-started)
-    *   [4.1 Prerequisites](#prerequisites)
-    *   [4.2 Installation](#installation)
-5. [Usage](#usage)
-    *   [5.1 Running the System](#running-the-system)
-    *   [5.2 Example Query](#example-query)
-6. [Configuration](#configuration)
-7. [Project Structure](#project-structure)
-8. [Contributing](#contributing)
-9. [License](#license)
-
-## 1. Introduction <a name="introduction"></a>
-
-This project implements a multi-agent system designed for comprehensive data analysis. It leverages the OpenAI API to create intelligent agents capable of processing, analyzing, and visualizing data. The system is built around a modular architecture, allowing for easy extension and customization.
-
-## 2. Project Overview <a name="project-overview"></a>
-
-The Multi-Agent Data Analysis System is designed to handle a variety of data-related tasks through the collaboration of specialized agents. Users can input queries, and the system will intelligently route these queries to the appropriate agents, execute the necessary tools, and return the results. The system supports data cleaning, transformation, aggregation, statistical analysis, correlation analysis, regression analysis, and the creation of various charts (bar, line, pie).
-
-## 3. System Architecture <a name="system-architecture"></a>
-
-### 3.1 Agents <a name="agents"></a>
-
-The system is composed of several specialized agents, each designed to handle specific tasks and implemented using OpenAI's GPT-4 model:
-
-#### 3.1.1 Triaging Agent <a name="triaging-agent"></a>
-
-The Triaging Agent is the entry point for user queries, implemented in `agents/triage_agent.py`. It uses natural language processing to understand and categorize user requests.
-
-**Key Responsibilities:**
-* Assess user queries using semantic analysis
-* Route queries to appropriate agents based on intent classification
-* Interact with users for additional information using a structured dialogue system
-* Maintain context across multiple interactions
-* Handle error cases and provide meaningful feedback
-
-**Example Interaction:**
-```
-User: "I need to analyze sales data trends"
-Agent: "I'll help you analyze sales trends. Could you specify:
-1. The time period you're interested in
-2. Specific metrics you want to analyze
-3. Any particular visualization preferences?"
+```bash
+uv run multi-agents analyze samples/housing.csv -q "What drives price?" -o report.html
+uv run multi-agents analyze my.csv --target churned -o report.json
 ```
 
-#### 3.1.2 Data Processing Agent <a name="data-processing-agent"></a>
+### Environment variables
 
-The Data Processing Agent (`agents/data_processing_agent.py`) handles all data preparation tasks using pandas and numpy.
+| Variable | Default | Description |
+|---|---|---|
+| `LLM_PROVIDER` | `auto` | `auto` (OpenAI if a key is set, else offline), `openai` or `offline` |
+| `OPENAI_API_KEY` | unset | OpenAI key. Never commit it. |
+| `OPENAI_MODEL` | `gpt-4o` | Any chat model that supports JSON mode |
+| `OPENAI_BASE_URL` | unset | OpenAI-compatible endpoint (Azure, Ollama `http://localhost:11434/v1`, vLLM) |
+| `LLM_TIMEOUT_SECONDS` | `30` | Per-request timeout |
+| `LLM_MAX_RETRIES` | `2` | Retries before the deterministic fallback |
+| `MAX_UPLOAD_MB` | `10` | Upload size limit |
+| `MAX_ROWS` | `200000` | Row limit per dataset |
+| `LOG_LEVEL` | `INFO` | Logging level |
+| `LOG_JSON` | `false` | JSON logs (on by default in Docker) |
 
-**Key Responsibilities:**
-* Clean data by:
-  - Removing duplicates
-  - Handling missing values (imputation/deletion)
-  - Standardizing formats
-  - Detecting and handling outliers
-* Transform data through:
-  - Feature scaling
-  - Encoding categorical variables
-  - Date/time processing
-  - Custom transformations
-* Aggregate data using:
-  - Multiple grouping levels
-  - Various aggregation functions (sum, mean, median, custom)
-  - Time-based windows
+### Run with Docker
 
-#### 3.1.3 Analysis Agent <a name="analysis-agent"></a>
+```bash
+docker compose up --build                        # http://localhost:8000
+OPENAI_API_KEY=sk-... docker compose up --build  # with GPT
+make docker-smoke                                # build, /health, analyse a sample, stop
+```
 
-The Analysis Agent performs statistical, correlation, and regression analysis on the data.
+### Run tests
 
-**Key Responsibilities:**
+```bash
+make test     # 48 tests; the LLM is always mocked or offline
+make lint     # ruff check + format check
+```
 
-*   Perform statistical analysis.
-*   Calculate correlation coefficients.
-*   Perform regression analysis.
+## Project structure
 
-#### 3.1.4 Visualization Agent <a name="visualization-agent"></a>
+```
+multi_agents/
+├── agents/
+│   ├── base.py            # Agent[In, Out] interface
+│   ├── triage.py          # plans the pipeline (LLM) + heuristic plan + sanitize_plan guardrail
+│   ├── cleaning.py        # dedupe, type fixing, imputation, outlier flags
+│   ├── analytics.py       # stats, correlations, trends, adaptive model selection
+│   ├── visualization.py   # Matplotlib charts → base64 PNG
+│   └── report.py          # narrative (LLM) + template fallback
+├── llm/
+│   ├── base.py            # LLMProvider, LLMRequest, ResilientLLM (retry/backoff/fallback)
+│   ├── openai_provider.py # JSON mode + Pydantic validation
+│   ├── offline.py         # deterministic provider
+│   └── factory.py         # env-driven provider selection
+├── schemas.py             # all typed handoff models
+├── profiling.py           # safe CSV reading, column-kind inference
+├── orchestrator.py        # runs agents, records StepTrace
+├── service.py             # size limits, content-hash cache, samples
+├── render.py              # HTML / Markdown reports
+├── api.py                 # FastAPI app
+├── cli.py                 # `multi-agents analyze|serve`
+└── web/static/            # single-page UI
+samples/                   # sales.csv, housing.csv, churn.csv (synthetic, seeded)
+scripts/                   # make_samples.py, docker_smoke.sh
+tests/                     # unit, orchestration (mocked OpenAI) and API tests
+```
 
-The Visualization Agent creates various types of charts (bar, line, pie) from the data.
+## API reference
 
-**Key Responsibilities:**
+| Method | Path | Description |
+|---|---|---|
+| `GET` | `/health` | Status, version, active LLM provider |
+| `GET` | `/api/samples` | Bundled sample datasets (name, columns, suggested question) |
+| `POST` | `/api/analyze` | Multipart `file` (CSV), optional `question` and `target` → `Report` JSON |
+| `POST` | `/api/samples/{name}/analyze` | JSON `{"question": ..., "target": ...}` → `Report` |
+| `GET` | `/api/reports/{id}` | Report JSON (kept in an in-memory LRU cache) |
+| `GET` | `/api/reports/{id}/html` | Self-contained HTML report with embedded charts |
+| `GET` | `/api/reports/{id}/markdown` | Markdown summary |
 
-*   Create bar charts.
-*   Create line charts.
-*   Create pie charts.
+```bash
+curl -F file=@samples/churn.csv -F question="Why do customers churn?" \
+     http://localhost:8000/api/analyze | jq '.narrative'
+```
 
-### 3.2 Tools <a name="tools"></a>
+Errors: `422` for an empty or unparsable CSV, a file that is too large, too many rows or an
+unknown target column. `404` for an unknown sample or report.
 
-The system utilizes a set of tools to perform specific data operations:
+## How it works
 
-#### 3.2.1 Data Processing Tools <a name="data-processing-tools"></a>
+1. **Profile.** Each column is classified as numeric, categorical, datetime, boolean, text or
+   identifier. Values like `$1,200` or `45%` still count as numeric. Missing counts include
+   null-like strings.
+2. **Triage (LLM).** The model receives the *profile* (never the raw rows) and the question.
+   It returns an `AnalysisPlan`: which specialists to run, the target column, the task type
+   and the charts. `sanitize_plan` then enforces the rules: unknown columns are removed,
+   cleaning always runs first, and the task type is re-derived from the data. In offline mode
+   a rule-based planner finds the target from the question ("what drives *price*") or from
+   common names (`price`, `revenue`, `churn`, …).
+3. **Cleaning.** Deterministic, with each step logged. Rows with a missing *target* are dropped
+   rather than imputed, because made-up labels would leak into evaluation.
+4. **Analytics.** Descriptive stats, Pearson correlations, a linear trend per numeric column
+   over time (slope/day and R²), and the model:
+   - numeric target with more than 10 unique values → **regression**: Ridge vs Random Forest,
+     scored by R², with a mean-predicting baseline;
+   - otherwise → **classification**: Logistic Regression vs Random Forest, scored by macro-F1,
+     with a most-frequent baseline and stratified folds (`k = min(5, smallest class)`).
+   The best model by CV mean is refit and its feature importances are reported (|coef| on
+   standardised inputs for linear models).
+5. **Visualization.** Renders the planned charts. If a chart can't be drawn (for example no
+   date column), it is recorded as skipped and the rest still render.
+6. **Report (LLM).** The model sees only the computed results and is told to cite only those
+   numbers. The offline template produces the same structure.
 
-*   **`clean_data`** (`tools/data_processing.py`):
-  - Input: DataFrame, cleaning parameters
-  - Output: Cleaned DataFrame
-  - Supports: 
-    * Multiple imputation strategies
-    * Outlier detection algorithms
-    * Custom cleaning rules
-    
-*   **`transform_data`**:
-  - Supports multiple transformation types:
-    * Numerical: StandardScaler, MinMaxScaler, RobustScaler
-    * Categorical: OneHotEncoding, LabelEncoding
-    * Text: TF-IDF, Word Embeddings
-  - Configurable via JSON transformation rules
+### Results on the bundled samples (offline mode, measured)
 
-#### 3.2.2 Data Analysis Tools <a name="data-analysis-tools"></a>
+The sample datasets are **synthetic** and generated with a fixed seed by
+`scripts/make_samples.py`, so these numbers show the pipeline works. They are not real-world
+benchmarks.
 
-*   **`stat_analysis`**: Performs statistical analysis on the dataset.
-*   **`correlation_analysis`**: Calculates correlation coefficients between variables.
-*   **`regression_analysis`**: Performs regression analysis on the dataset.
+| Dataset | Rows | Task (auto) | Best model | CV score | Baseline |
+|---|---|---|---|---|---|
+| housing.csv | 300 | regression → `price` | Ridge | R² 0.911 | −0.050 |
+| sales.csv | 123 (120 after dedupe) | regression → `revenue` | Ridge | R² 0.947 | −0.057 |
+| churn.csv | 400 | classification → `churned` | Logistic regression | macro-F1 0.712 | 0.346 |
 
-#### 3.2.3 Data Visualization Tools <a name="data-visualization-tools"></a>
+A full offline run takes about 1.5 s per dataset, mostly CV and chart rendering.
 
-*   **`create_bar_chart`**: Creates a bar chart from the provided data.
-*   **`create_line_chart`**: Creates a line chart from the provided data.
-*   **`create_pie_chart`**: Creates a pie chart from the provided data.
+## Deployment
 
-### 3.3 Execution and Workflow <a name="execution-and-workflow"></a>
+The image is a self-contained web service that listens on `$PORT` (default 8000) and exposes
+`/health` for health checks.
 
-The `utils/execution.py` script handles the execution of tools and the overall workflow of the system. It includes functions to execute specific tools based on the agent's response and to manage the conversation flow between the user and the agents.
+- **Render / Railway / Fly.io:** deploy from the Dockerfile and set `PORT` if the platform
+  requires it. Add `OPENAI_API_KEY` as a secret, or leave it unset for offline mode.
+- **EC2 / any VM:** `docker compose up -d` behind Nginx or Caddy for TLS.
+- Reports live in memory, so run a single instance or move the cache to Redis or S3 before
+  scaling out.
 
-**Key Functions:**
+## Limitations
 
-*   **`execute_tool`**: Executes specific tools based on the agent's response.
-*   **`handle_user_message`**: Manages the conversation flow and interacts with the agents to process user queries.
+- Reports are kept in memory (an LRU of 32) and are lost on restart.
+- Analysis runs synchronously inside the request. Very large files would need a job queue.
+- Models are compared with default hyperparameters (no tuning). Datetime columns are not
+  used as model features.
+- The offline narrative is a template. It is accurate but less fluent than GPT output.
+- Correlation is Pearson only, so non-linear relationships show up only through the
+  Random Forest importances.
 
-## 4. Getting Started <a name="getting-started"></a>
+## Future work
 
-### 4.1 Prerequisites <a name="prerequisites"></a>
+- Background jobs (RQ or Celery) with progress streaming over SSE for each agent step
+- Persistent report storage and shareable links
+- Hyperparameter search, time-series forecasting, and SHAP explanations
+- An LLM "follow-up question" agent that reuses the cached analysis
+- Evaluation harness comparing LLM plans against the heuristic plans
 
-* Python 3.8 or higher
-* OpenAI API Key with GPT-4 access
-* Required Python packages:
-  - pandas >= 1.5.0
-  - numpy >= 1.21.0
-  - matplotlib >= 3.5.0
-  - seaborn >= 0.11.0
-  - scikit-learn >= 1.0.0
-  - openai >= 1.0.0
-  - python-dotenv >= 0.19.0
+## Project history
 
-### 4.2 Installation <a name="installation"></a>
-
-1. Clone the repository:
-    ```bash
-    git clone https://github.com/yourusername/multi-agent-data-analysis.git
-    cd multi-agent-data-analysis
-    ```
-
-2. Create and activate a virtual environment:
-    ```bash
-    python -m venv venv
-    # On Windows
-    .\venv\Scripts\activate
-    # On Unix or MacOS
-    source venv/bin/activate
-    ```
-
-3. Install the required packages:
-    ```bash
-    pip install -r requirements.txt
-    ```
-
-4. Set up your OpenAI API Key:
-    * Create a `.env` file in the root directory
-    * Add your configuration:
-    ```env
-    OPENAI_API_KEY=your_api_key_here
-    OPENAI_MODEL=gpt-4-0314
-    LOG_LEVEL=INFO
-    MAX_TOKENS=2000
-    TEMPERATURE=0.7
-    ```
-
-## 5. Usage <a name="usage"></a>
-
-### 5.1 Running the System <a name="running-the-system"></a>
-
-To run the system, execute the `main.py` script: yes
+v0 (December 2024) was a script-based prototype. A GPT-4 triaging agent sent tool calls to
+processing, analysis and visualization agents, and the raw data travelled inside the tool
+arguments. Several tools were stubs. This version keeps that agent design and rebuilds it
+around typed handoffs, deterministic computation, an offline mode, an API and UI, tests and
+deployment.
